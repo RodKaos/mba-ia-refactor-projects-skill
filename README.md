@@ -446,3 +446,530 @@ A skill deve atingir os seguintes mínimos em **todos os 3 projetos**:
 - **Projetos diferentes exigem adaptação** — a Fase 3 de um projeto já parcialmente organizado não vai ter as mesmas transformações de um monolito. Sua skill deve se adaptar ao contexto.
 - **Pedir confirmação na Fase 2 é obrigatório** — o humano deve revisar o relatório antes de qualquer modificação.
 - **Consulte as referências do curso** — revise a documentação oficial da ferramenta escolhida e os materiais das aulas para relembrar a estrutura e anatomia de uma skill.
+
+---
+
+## A) Análise Manual
+
+Análise feita antes da criação da skill `refactor-arch`. Os findings abaixo usam a escala CRITICAL / HIGH / MEDIUM / LOW do enunciado.
+
+### Projeto 1 — `code-smells-project` (Python/Flask — API de E-commerce)
+
+Arquitetura atual: monólito em 4 arquivos (`app.py`, `controllers.py`, `models.py`, `database.py`), sem camadas MVC reais. `models.py` concentra SQL, regra de negócio e formatação de 4 domínios.
+
+#### [CRITICAL] SQL Injection por concatenação de SQL
+- Projeto: `code-smells-project`
+- Arquivo: `models.py:28`, `models.py:47-50`, `models.py:57-61`, `models.py:68`, `models.py:91-92`, `models.py:109-111`, `models.py:127-129`, `models.py:140`, `models.py:148-166`, `models.py:172`, `models.py:188`, `models.py:192`, `models.py:206`, `models.py:220`, `models.py:224`, `models.py:279-281`, `models.py:289-298`
+- Descrição: Queries montadas com concatenação de strings (`"WHERE id = " + str(id)`, `LIKE '%" + termo + "%'`), inclusive com dados vindos de request.
+- Justificativa: Permite SQL Injection, vaza ou altera dados e viola o mínimo de segurança de uma camada Model.
+
+#### [CRITICAL] Credenciais hardcoded e exposição de segredo
+- Projeto: `code-smells-project`
+- Arquivo: `app.py:7-8`, `controllers.py:285-289`, `database.py:76-78`
+- Descrição: `SECRET_KEY` fixa no código; `/health` devolve `secret_key`, `debug` e `db_path`; senhas de seed em texto puro.
+- Justificativa: Expõe dados sensíveis e impede configuração por ambiente.
+
+#### [CRITICAL] Endpoint administrativo executa SQL arbitrário
+- Projeto: `code-smells-project`
+- Arquivo: `app.py:59-78`
+- Descrição: `POST /admin/query` recebe SQL do cliente e executa no banco, sem autenticação.
+- Justificativa: Falha grave de segurança; qualquer cliente pode ler ou destruir o banco.
+
+#### [CRITICAL] God Module / quebra total de MVC
+- Projeto: `code-smells-project`
+- Arquivo: `models.py:1-315`, `app.py:47-78`, `controllers.py:264-290`
+- Descrição: `models.py` mistura persistência, regra de pedido, relatório e serialização. `app.py` registra rotas e ainda implementa reset/query admin. `health_check` abre cursor SQL no “controller”.
+- Justificativa: Impossível testar em isolamento; qualquer mudança atravessa todos os domínios.
+
+#### [HIGH] Senhas em texto puro e devolvidas na API
+- Projeto: `code-smells-project`
+- Arquivo: `models.py:72-103`, `models.py:122-131`, `database.py:76-82`
+- Descrição: Senhas gravadas e listadas em texto puro (`"senha": row["senha"]`); login compara senha em SQL concatenado.
+- Justificativa: Vaza credenciais e acopla autenticação à query insegura.
+
+#### [HIGH] Estado global mutável e ausência de injeção de dependência
+- Projeto: `code-smells-project`
+- Arquivo: `database.py:4-10`, `models.py:1-5`, `controllers.py:1-3`
+- Descrição: Conexão SQLite global (`db_connection`); models e controllers importam `get_db` diretamente.
+- Justificativa: Forte acoplamento, dificulta testes e viola DIP/SOLID.
+
+#### [HIGH] Regra de negócio e efeitos colaterais no controller
+- Projeto: `code-smells-project`
+- Arquivo: `controllers.py:24-62`, `controllers.py:188-216`, `controllers.py:237-252`
+- Descrição: Validação de produto, criação de pedido e “envio” de email/SMS/push ficam no controller, junto com HTTP.
+- Justificativa: Controller deixa de orquestrar e passa a concentrar domínio, o que quebra MVC.
+
+#### [MEDIUM] Queries N+1 na listagem de pedidos
+- Projeto: `code-smells-project`
+- Arquivo: `models.py:171-201`, `models.py:203-233`
+- Descrição: Para cada pedido, busca itens; para cada item, busca o nome do produto.
+- Justificativa: Gargalo de performance moderado e sinal clássico de acesso a dados mal estruturado.
+
+#### [MEDIUM] Tratamento de erro duplicado e sem middleware
+- Projeto: `code-smells-project`
+- Arquivo: `controllers.py:5-12`, `controllers.py:60-62`, `controllers.py:218-220`, `app.py:67-78`
+- Descrição: Cada handler tem `try/except` próprio; não há error handler centralizado.
+- Justificativa: Padronização fraca e respostas de erro inconsistentes.
+
+#### [MEDIUM] Validação ausente ou incompleta em rotas
+- Projeto: `code-smells-project`
+- Arquivo: `controllers.py:111-126`, `controllers.py:146-164`, `controllers.py:237-245`, `app.py:61-64`
+- Descrição: Busca converte preço sem tratar erro de tipo; criação de usuário não valida formato de email; `/admin/query` não valida tipo do body.
+- Justificativa: Entrada inválida chega à camada de dados.
+
+#### [LOW] Magic numbers no relatório de vendas
+- Projeto: `code-smells-project`
+- Arquivo: `models.py:256-262`
+- Descrição: Faixas `10000`, `5000`, `1000` e taxas `0.1`, `0.05`, `0.02` soltas no código.
+- Justificativa: Prejudica legibilidade e manutenção da regra de desconto.
+
+#### [LOW] Prints no lugar de logging e imports mortos
+- Projeto: `code-smells-project`
+- Arquivo: `controllers.py:8`, `controllers.py:208-210`, `app.py:56`, `models.py:2`, `database.py:2`
+- Descrição: `print` para fluxo e erro; `sqlite3` importado e não usado em `models.py`; `os` importado e não usado em `database.py`.
+- Justificativa: Ruído de leitura e higiene básica de código.
+
+#### [LOW] Nomenclatura e mensagens inconsistentes
+- Projeto: `code-smells-project`
+- Arquivo: `controllers.py:198`, `models.py:24`, `models.py:43`
+- Descrição: Parâmetro `id` sombreia builtin; mensagem `"Usuario ID é obrigatório"` sem acento; mistura de estilos de concatenação.
+- Justificativa: Baixo impacto funcional, mas reduz clareza.
+
+### Projeto 2 — `ecommerce-api-legacy` (Node.js/Express — LMS API com checkout)
+
+Arquitetura atual: três arquivos em `src/`. `AppManager` inicializa banco, registra rotas e executa checkout, relatório e exclusão. Não há Models, Controllers nem Views separados.
+
+#### [CRITICAL] God Class AppManager
+- Projeto: `ecommerce-api-legacy`
+- Arquivo: `src/AppManager.js:4-139`
+- Descrição: A mesma classe abre o SQLite, cria schema, faz seed, declara rotas e implementa pagamento, matrícula e relatório.
+- Justificativa: Viola completamente a separação de responsabilidades do MVC.
+
+#### [CRITICAL] Segredos hardcoded e log de cartão
+- Projeto: `ecommerce-api-legacy`
+- Arquivo: `src/utils.js:1-7`, `src/AppManager.js:45`
+- Descrição: Senha de banco e `paymentGatewayKey` de produção no código; checkout imprime número do cartão e a chave do gateway.
+- Justificativa: Exposição direta de dados sensíveis.
+
+#### [CRITICAL] Hash de senha reversível (`badCrypto`)
+- Projeto: `ecommerce-api-legacy`
+- Arquivo: `src/utils.js:17-23`, `src/AppManager.js:68`
+- Descrição: “Hash” concatena Base64 da senha e corta em 10 caracteres; senha default `"123456"` quando `pwd` falta.
+- Justificativa: Credenciais ficam recuperáveis; falha grave de segurança.
+
+#### [HIGH] Estado global mutável
+- Projeto: `ecommerce-api-legacy`
+- Arquivo: `src/utils.js:9-15`, `src/utils.js:25`
+- Descrição: `globalCache` e `totalRevenue` exportados como estado compartilhado da aplicação.
+- Justificativa: Acoplamento global, efeitos colaterais e testes frágeis.
+
+#### [HIGH] Rotas com regra de negócio e callback hell
+- Projeto: `ecommerce-api-legacy`
+- Arquivo: `src/AppManager.js:28-78`, `src/AppManager.js:80-128`
+- Descrição: Checkout aninha criação de usuário, pagamento e matrícula dentro do handler HTTP; relatório financeiro também vive na rota.
+- Justificativa: Controller/route gordo; fluxo impossível de testar por camada.
+
+#### [HIGH] Endpoints administrativos sem autenticação
+- Projeto: `ecommerce-api-legacy`
+- Arquivo: `src/AppManager.js:80`, `src/AppManager.js:131-136`
+- Descrição: Relatório financeiro e delete de usuário não exigem autenticação nem autorização.
+- Justificativa: Qualquer cliente lê faturamento e apaga usuários.
+
+#### [MEDIUM] N+1 e callbacks aninhados no relatório financeiro
+- Projeto: `ecommerce-api-legacy`
+- Arquivo: `src/AppManager.js:83-127`
+- Descrição: Para cada curso, busca matrículas; para cada matrícula, busca usuário e pagamento.
+- Justificativa: Performance moderada e risco de resposta duplicada/corrida com contadores `*Pending`.
+
+#### [MEDIUM] Validação ausente no checkout
+- Projeto: `ecommerce-api-legacy`
+- Arquivo: `src/AppManager.js:29-35`, `src/AppManager.js:46`
+- Descrição: Não valida formato de email, presença real de senha nem formato do cartão; pagamento é `cc.startsWith("4")`.
+- Justificativa: Entrada inválida entra no fluxo de matrícula e cobrança.
+
+#### [MEDIUM] DELETE de usuário deixa dados órfãos
+- Projeto: `ecommerce-api-legacy`
+- Arquivo: `src/AppManager.js:131-136`
+- Descrição: Remove só `users`; matrículas e pagamentos permanecem. A própria resposta admite o estado sujo.
+- Justificativa: Integridade de dados quebrada; falta camada Model com regra de exclusão.
+
+#### [LOW] Nomes crípticos de variáveis
+- Projeto: `ecommerce-api-legacy`
+- Arquivo: `src/AppManager.js:29-33`
+- Descrição: `u`, `e`, `p`, `cid`, `cc` no checkout.
+- Justificativa: Legibilidade ruim no fluxo mais importante da API.
+
+#### [LOW] Magic number e API de callback legada
+- Projeto: `ecommerce-api-legacy`
+- Arquivo: `src/utils.js:19`, `src/AppManager.js:37-76`
+- Descrição: Loop `10000` sem constante nomeada; sqlite3 usado só com callbacks, sem versão promisificada.
+- Justificativa: Manutenção difícil; há equivalente moderno (`sqlite3` + Promises/`util.promisify` ou driver com API atual).
+
+#### [LOW] Respostas HTTP inconsistentes
+- Projeto: `ecommerce-api-legacy`
+- Arquivo: `src/AppManager.js:35`, `src/AppManager.js:38`, `src/AppManager.js:60`, `src/AppManager.js:135`
+- Descrição: Mistura `res.send("Bad Request")`, `res.status(404).send(...)` e `res.json(...)`.
+- Justificativa: Contrato observável irregular para o mesmo tipo de API.
+
+### Projeto 3 — `task-manager-api` (Python/Flask — API de Task Manager)
+
+Arquitetura atual: já existem `models/`, `routes/`, `services/` e `utils/`, mas as rotas concentram regra de negócio, queries e serialização. Services quase não são usados pelas rotas. Não há Controllers.
+
+#### [CRITICAL] Segredos hardcoded
+- Projeto: `task-manager-api`
+- Arquivo: `app.py:13`, `services/notification_service.py:7-10`
+- Descrição: `SECRET_KEY` fixa; SMTP com usuário e senha no construtor do service.
+- Justificativa: Credenciais expostas no repositório.
+
+#### [CRITICAL] Hash MD5 e senha devolvida na API
+- Projeto: `task-manager-api`
+- Arquivo: `models/user.py:16-32`, `routes/user_routes.py:33`, `routes/user_routes.py:80`, `routes/user_routes.py:207-211`
+- Descrição: `hashlib.md5` para senha; `to_dict()` inclui `password`; login devolve o usuário serializado com hash e token falso `'fake-jwt-token-'`.
+- Justificativa: MD5 é inadequado para senha; a API vaza material de autenticação.
+
+#### [HIGH] Rotas gordas — regra de negócio fora de Controllers
+- Projeto: `task-manager-api`
+- Arquivo: `routes/task_routes.py:11-299`, `routes/user_routes.py:10-211`, `routes/report_routes.py:12-220`
+- Descrição: Blueprints fazem validação, query, cálculo de overdue, montagem de relatório e persistência.
+- Justificativa: A separação de pastas é cosmética; MVC/SOLID continuam violados.
+
+#### [HIGH] Acesso direto ao banco nas rotas, sem injeção de dependência
+- Projeto: `task-manager-api`
+- Arquivo: `routes/task_routes.py:2-5`, `routes/user_routes.py:2-4`, `routes/report_routes.py:2-5`
+- Descrição: Rotas importam `db` e models concretos; `NotificationService` não é usado no fluxo HTTP.
+- Justificativa: Alto acoplamento; services e utils viram código morto ou paralelo.
+
+#### [HIGH] APIs deprecated (SQLAlchemy / datetime)
+- Projeto: `task-manager-api`
+- Arquivo: `routes/user_routes.py:30`, `routes/user_routes.py:94`, `routes/task_routes.py:42`, `routes/task_routes.py:67`, `models/user.py:14`, `models/task.py:16-17`, `app.py:24`
+- Descrição: Uso de `Model.query.get()` (legado no SQLAlchemy 2.x; preferir `db.session.get(Model, id)`) e `datetime.utcnow()` (deprecated; preferir `datetime.now(datetime.UTC)`).
+- Justificativa: O catálogo da skill exige detectar APIs obsoletas e recomendar o equivalente moderno.
+
+#### [MEDIUM] N+1 em listagem de tasks e categorias
+- Projeto: `task-manager-api`
+- Arquivo: `routes/task_routes.py:11-58`, `routes/report_routes.py:157-164`, `routes/report_routes.py:53-68`, `routes/user_routes.py:10-16`
+- Descrição: Para cada task, busca user e category; para cada category, conta tasks; para cada user, carrega tasks.
+- Justificativa: Gargalo clássico de ORM sem eager loading.
+
+#### [MEDIUM] Validação duplicada e helpers não usados
+- Projeto: `task-manager-api`
+- Arquivo: `utils/helpers.py:19-108`, `routes/task_routes.py:90-154`, `routes/user_routes.py:61-72`, `routes/report_routes.py:6`
+- Descrição: `process_task_data`, `validate_email` e constantes existem em `helpers.py`, mas as rotas reimplementam as regras. `format_date` e `calculate_percentage` são importados em reports e pouco ou nada usados.
+- Justificativa: Duplicação e padronização fraca.
+
+#### [MEDIUM] `except` nu e falha silenciosa
+- Projeto: `task-manager-api`
+- Arquivo: `routes/task_routes.py:60-62`, `routes/task_routes.py:136-138`, `routes/user_routes.py:130-132`, `routes/report_routes.py:186-188`
+- Descrição: `except:` captura qualquer erro e devolve 500 genérico; parse de data também usa bare except.
+- Justificativa: Esconde falhas e dificulta diagnóstico.
+
+#### [LOW] Imports não utilizados
+- Projeto: `task-manager-api`
+- Arquivo: `app.py:7`, `routes/task_routes.py:7`, `routes/user_routes.py:6`, `utils/helpers.py:3-7`
+- Descrição: `os`, `sys`, `json`, `time`, `math` importados sem uso.
+- Justificativa: Ruído de leitura.
+
+#### [LOW] Magic numbers e comparações frágeis
+- Projeto: `task-manager-api`
+- Arquivo: `routes/task_routes.py:113-114`, `models/task.py:46-47`, `routes/user_routes.py:64-65`, `routes/task_routes.py:140`
+- Descrição: Limites `1`/`5`/`3`/`200`/`4` repetidos; `type(tags) == list` em vez de `isinstance`.
+- Justificativa: Legibilidade e manutenção.
+
+#### [LOW] Cálculo de overdue duplicado
+- Projeto: `task-manager-api`
+- Arquivo: `models/task.py:50-61`, `routes/task_routes.py:30-39`, `routes/user_routes.py:171-182`, `routes/report_routes.py:33-44`
+- Descrição: A mesma regra de atraso aparece no model e é reescrita nas rotas.
+- Justificativa: Duplicação de baixa severidade, mas sinal de responsabilidade mal posicionada.
+
+---
+
+## B) Construção da Skill
+
+A skill `refactor-arch` foi criada em `code-smells-project/.claude/skills/refactor-arch/` e copiada, sem reescrita, para `ecommerce-api-legacy/` e `task-manager-api/`.
+
+### Decisões de design
+
+- `SKILL.md` é o prompt operacional: três fases sequenciais, proibição de alterar arquivos nas Fases 1 e 2, pausa obrigatória `Proceed with refactoring (Phase 3)? [y/n]` e validação de boot + endpoints na Fase 3.
+- O conhecimento de domínio ficou em cinco arquivos Markdown apontados pelo `SKILL.md`:
+  - `analysis-heuristics.md` — detecção de linguagem, framework, banco, domínio e arquitetura
+  - `anti-pattern-catalog.md` — 18 anti-patterns com sinais concretos e severidade
+  - `audit-report-template.md` — formato do relatório da Fase 2
+  - `mvc-guidelines.md` — responsabilidades de Models, Views/Routes, Controllers, config e composition root
+  - `refactoring-playbook.md` — 12 transformações com exemplos antes/depois
+
+### Anti-patterns do catálogo
+
+O catálogo cobre a escala CRITICAL / HIGH / MEDIUM / LOW e inclui detecção de APIs deprecated (AP-08), com equivalentes modernos para SQLAlchemy `Query.get()`, `datetime.utcnow()`, callbacks sqlite3 e APIs Node/Express obsoletas. Os itens foram escolhidos a partir da análise manual: God Class, segredos hardcoded, SQL Injection, senhas inseguras, rotas gordas, estado global, N+1, validação ausente, exclusão incompleta e problemas de legibilidade.
+
+### Como a skill ficou agnóstica
+
+Nenhum arquivo da skill depende de nomes de rotas, tabelas ou domínio de um único projeto. As heurísticas reconhecem Flask e Express, monólito e projeto parcialmente organizado. A Fase 3 adapta a transformação: cria MVC completo no monólito e, no Task Manager, introduz controllers, config e error handling sem descartar `models/`, `routes/`, `services/` e `utils/`.
+
+### Desafios
+
+- Preservar o contrato HTTP enquanto se corrige segurança: `/health` deixou de devolver `secret_key`; senhas saíram das listagens; `POST /admin/query` manteve método e path, passou a aceitar apenas `SELECT` e deixou de executar escrita arbitrária.
+- O projeto 2 usava callbacks aninhados e respostas em texto puro (`Bad Request`, `Pagamento recusado`). A refatoração manteve esses bodies e status.
+- O projeto 3 já tinha pastas, mas as rotas concentravam o domínio. A Fase 3 enxugou as rotas e moveu o fluxo para `controllers/`.
+
+---
+
+## C) Resultados
+
+### Resumo dos relatórios (Fase 2)
+
+| Projeto | CRITICAL | HIGH | MEDIUM | LOW | Total |
+|---|---|---|---|---|---|
+| `code-smells-project` | 5 | 4 | 4 | 3 | 16 |
+| `ecommerce-api-legacy` | 3 | 3 | 4 | 3 | 13 |
+| `task-manager-api` | 2 | 3 | 4 | 3 | 12 |
+
+Os três relatórios estão em `reports/audit-project-{1,2,3}.md`. Cada um tem no mínimo 5 findings e pelo menos 1 CRITICAL ou HIGH.
+
+### Antes / depois
+
+**Projeto 1 — `code-smells-project`**
+
+Antes: `app.py`, `controllers.py`, `models.py`, `database.py`.
+
+Depois:
+
+```
+code-smells-project/
+├── app.py
+├── config/settings.py
+├── database.py
+├── models/{produto,usuario,pedido,sistema}_model.py
+├── controllers/{produto,usuario,pedido,relatorio,sistema}_controller.py
+├── views/routes.py
+└── middlewares/error_handler.py
+```
+
+**Projeto 2 — `ecommerce-api-legacy`**
+
+Antes: `src/app.js`, `src/AppManager.js`, `src/utils.js`.
+
+Depois:
+
+```
+ecommerce-api-legacy/src/
+├── app.js
+├── config/settings.js
+├── database.js
+├── models/
+├── controllers/
+├── views/routes.js
+├── middlewares/errorHandler.js
+└── utils/{cache,password}.js
+```
+
+**Projeto 3 — `task-manager-api`**
+
+Antes: `models/`, `routes/`, `services/`, `utils/` com rotas gordas e sem controllers.
+
+Depois: as pastas originais foram mantidas; entraram `controllers/`, `config/settings.py` e `middlewares/error_handler.py`. As rotas só delegam.
+
+### Checklist de validação
+
+## Checklist de Validação — code-smells-project
+
+### Fase 1 — Análise
+- [x] Linguagem detectada corretamente
+- [x] Framework detectado corretamente
+- [x] Domínio da aplicação descrito corretamente
+- [x] Número de arquivos analisados condiz com a realidade
+
+### Fase 2 — Auditoria
+- [x] Relatório segue o template definido nos arquivos de referência
+- [x] Cada finding tem arquivo e linhas exatos
+- [x] Findings ordenados por severidade (CRITICAL → LOW)
+- [x] Mínimo de 5 findings identificados
+- [x] Detecção de APIs deprecated incluída (se aplicável)
+- [x] Skill pausa e pede confirmação antes da Fase 3
+
+### Fase 3 — Refatoração
+- [x] Estrutura de diretórios segue padrão MVC
+- [x] Configuração extraída para módulo de config (sem hardcoded)
+- [x] Models criados para abstrair dados
+- [x] Views/Routes separadas para visualização ou roteamento
+- [x] Controllers concentram o fluxo da aplicação
+- [x] Error handling centralizado
+- [x] Entry point claro
+- [x] Aplicação inicia sem erros
+- [x] Endpoints originais respondem corretamente
+
+## Checklist de Validação — ecommerce-api-legacy
+
+### Fase 1 — Análise
+- [x] Linguagem detectada corretamente
+- [x] Framework detectado corretamente
+- [x] Domínio da aplicação descrito corretamente
+- [x] Número de arquivos analisados condiz com a realidade
+
+### Fase 2 — Auditoria
+- [x] Relatório segue o template definido nos arquivos de referência
+- [x] Cada finding tem arquivo e linhas exatos
+- [x] Findings ordenados por severidade (CRITICAL → LOW)
+- [x] Mínimo de 5 findings identificados
+- [x] Detecção de APIs deprecated incluída (se aplicável)
+- [x] Skill pausa e pede confirmação antes da Fase 3
+
+### Fase 3 — Refatoração
+- [x] Estrutura de diretórios segue padrão MVC
+- [x] Configuração extraída para módulo de config (sem hardcoded)
+- [x] Models criados para abstrair dados
+- [x] Views/Routes separadas para visualização ou roteamento
+- [x] Controllers concentram o fluxo da aplicação
+- [x] Error handling centralizado
+- [x] Entry point claro
+- [x] Aplicação inicia sem erros
+- [x] Endpoints originais respondem corretamente
+
+## Checklist de Validação — task-manager-api
+
+### Fase 1 — Análise
+- [x] Linguagem detectada corretamente
+- [x] Framework detectado corretamente
+- [x] Domínio da aplicação descrito corretamente
+- [x] Número de arquivos analisados condiz com a realidade
+
+### Fase 2 — Auditoria
+- [x] Relatório segue o template definido nos arquivos de referência
+- [x] Cada finding tem arquivo e linhas exatos
+- [x] Findings ordenados por severidade (CRITICAL → LOW)
+- [x] Mínimo de 5 findings identificados
+- [x] Detecção de APIs deprecated incluída (se aplicável)
+- [x] Skill pausa e pede confirmação antes da Fase 3
+
+### Fase 3 — Refatoração
+- [x] Estrutura de diretórios segue padrão MVC
+- [x] Configuração extraída para módulo de config (sem hardcoded)
+- [x] Models criados para abstrair dados
+- [x] Views/Routes separadas para visualização ou roteamento
+- [x] Controllers concentram o fluxo da aplicação
+- [x] Error handling centralizado
+- [x] Entry point claro
+- [x] Aplicação inicia sem erros
+- [x] Endpoints originais respondem corretamente
+
+### Logs de validação após a refatoração
+
+Projeto 1 (`FLASK_PORT=5055`):
+
+```
+GET /                      200
+GET /health                200  (sem secret_key / db_path)
+GET /produtos              200
+GET /produtos/<id>         200
+GET /produtos/busca        200
+POST /produtos             201
+PUT /produtos/<id>         200
+DELETE /produtos/<id>      200
+GET /usuarios              200  (sem campo senha)
+GET /usuarios/<id>         200
+POST /usuarios             201
+POST /login                200
+POST /pedidos              201
+GET /pedidos               200
+GET /pedidos/usuario/<id>  200
+PUT /pedidos/<id>/status   200
+GET /relatorios/vendas     200
+POST /admin/query SELECT   200
+POST /admin/reset-db       200
+```
+
+Projeto 2 (`npm start`, porta 3000), payloads de `api.http`:
+
+```
+POST /api/checkout sucesso     200 {"msg":"Sucesso","enrollment_id":2}
+POST /api/checkout recusado    400 Pagamento recusado
+POST /api/checkout inválido    400 Bad Request
+GET  /api/admin/financial-report 200
+DELETE /api/users/1            200
+```
+
+Projeto 3 (`python seed.py` + boot na porta 5056):
+
+```
+GET /                      200
+GET /health                200
+GET /tasks                 200
+GET /tasks/<id>            200
+POST /tasks                201
+PUT /tasks/<id>            200
+DELETE /tasks/<id>         200
+GET /tasks/search          200
+GET /tasks/stats           200
+GET /users                 200  (sem password)
+GET /users/<id>            200
+POST /users                201
+PUT /users/<id>            200
+DELETE /users/<id>         200
+GET /users/<id>/tasks      200
+POST /login                200
+GET /reports/summary       200
+GET /reports/user/<id>     200
+GET /categories            200
+POST /categories           201
+PUT /categories/<id>       200
+DELETE /categories/<id>    200
+```
+
+### Observações sobre stacks diferentes
+
+A mesma skill leu Flask 3.1.1, Express 4.18.2 e Flask 3.0.0. No monólito Python a Fase 3 criou a árvore MVC a partir de quatro arquivos. No Express, a God Class `AppManager` foi substituída por models promisificados e controllers `async`. No Task Manager, a skill não destruiu a organização prévia: passou a usar helpers, models e services a partir de controllers.
+
+Critérios de aceite: stack detectada, ≥ 5 findings, ≥ 1 CRITICAL/HIGH e aplicação funcionando após a Fase 3 — atendidos nos 3 projetos.
+
+---
+
+## D) Como Executar
+
+### Pré-requisitos
+
+- Claude Code instalado e autenticado (ferramenta usada neste repositório)
+- Python 3 e `pip`
+- Node.js e `npm`
+
+### Executar a skill
+
+```bash
+# Projeto 1
+cd code-smells-project
+claude "/refactor-arch"
+
+# Projeto 2
+cd ../ecommerce-api-legacy
+claude "/refactor-arch"
+
+# Projeto 3
+cd ../task-manager-api
+claude "/refactor-arch"
+```
+
+Na Fase 2, responda `y` para autorizar a refatoração.
+
+### Validar a refatoração
+
+```bash
+# Projeto 1
+cd code-smells-project
+pip install -r requirements.txt
+python app.py
+curl -s http://localhost:5000/health
+
+# Projeto 2
+cd ../ecommerce-api-legacy
+npm install
+npm start
+curl -s http://localhost:3000/api/admin/financial-report
+
+# Projeto 3
+cd ../task-manager-api
+pip install -r requirements.txt
+python seed.py
+python app.py
+curl -s http://localhost:5000/health
+```
+
+Os projetos 1 e 3 usam a porta 5000: valide um de cada vez. Depois do health check, exercite os demais endpoints originais de cada API. No projeto 2, use os payloads de `api.http`.
+

@@ -1,0 +1,17 @@
+from config.settings import (
+    DEBUG,
+    HOST,
+    PORT,
+    SECRET_KEY,
+    SQLALCHEMY_DATABASE_URI,
+    SQLALCHEMY_TRACK_MODIFICATIONS,
+)
+
+__all__ = [
+    "DEBUG",
+    "HOST",
+    "PORT",
+    "SECRET_KEY",
+    "SQLALCHEMY_DATABASE_URI",
+    "SQLALCHEMY_TRACK_MODIFICATIONS",
+]
